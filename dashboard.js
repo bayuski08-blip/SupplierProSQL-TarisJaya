@@ -415,82 +415,237 @@ class ComboboxSelect {
         this.input = typeof options.input === 'string' ? document.getElementById(options.input) : options.input;
         this.hidden = typeof options.hidden === 'string' ? document.getElementById(options.hidden) : options.hidden;
         this.dropdown = typeof options.dropdown === 'string' ? document.getElementById(options.dropdown) : options.dropdown;
+        this.clearBtn = options.clearBtn ? (typeof options.clearBtn === 'string' ? document.getElementById(options.clearBtn) : options.clearBtn) : null;
         this.placeholder = options.placeholder || 'Pilih...';
         this.emptyMessage = options.emptyMessage || 'Vendor tidak ditemukan';
-        this.maxItems = options.maxItems || 20;
+        this.maxItems = options.maxItems === undefined ? 20 : options.maxItems;
         this.onSelect = options.onSelect || null;
+        this.autoFallbackVendors = options.autoFallbackVendors !== false;
+        this.portal = Boolean(options.portal);
+        this.showAllOnFocus = Boolean(options.showAllOnFocus);
+        this.defaultOption = options.defaultOption || null;
+        this.renderMode = options.renderMode || 'split';
+        this._emptyDisplayText = '';
+        this._justFocused = false;
         this.items = [];
         this.filteredItems = [];
         this.highlightedIndex = -1;
         this.isOpen = false;
 
+        ComboboxSelect._instances.add(this);
         this.init();
+    }
+
+    static closeInside(modalId) {
+        const modalEl = document.getElementById(modalId);
+        if (!modalEl) return;
+        ComboboxSelect._instances.forEach(inst => {
+            if (inst.isOpen && inst.container && modalEl.contains(inst.container)) {
+                inst.close();
+            }
+        });
     }
 
     init() {
         if (!this.input || !this.dropdown) return;
 
-        this.input.addEventListener('focus', () => this.open());
-        this.input.addEventListener('click', () => this.open());
-        this.input.addEventListener('input', () => this.filter(this.input.value));
+        if (this.placeholder && !this.input.placeholder) {
+            this.input.placeholder = this.placeholder;
+        }
+
+        this.input.addEventListener('focus', () => {
+            if (this.showAllOnFocus) {
+                this._justFocused = true;
+                try { this.input.select(); } catch (_) {}
+                setTimeout(() => { this._justFocused = false; }, 200);
+            }
+            this.open(this.showAllOnFocus ? '' : undefined);
+        });
+        this.input.addEventListener('mouseup', (e) => {
+            if (this.showAllOnFocus && this._justFocused) {
+                e.preventDefault();
+                this._justFocused = false;
+            }
+        });
+        this.input.addEventListener('click', () => {
+            if (!this.isOpen) {
+                this.open(this.showAllOnFocus ? '' : undefined);
+            }
+        });
+        this.input.addEventListener('input', () => {
+            this._updateClearBtn();
+            this.isOpen = true;
+            this.filter(this.input.value);
+        });
         this.input.addEventListener('keydown', (e) => this.onKeyDown(e));
 
+        if (this.clearBtn) {
+            this.clearBtn.addEventListener('click', (e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                if (this.input) {
+                    this.input.value = '';
+                    this.input.focus();
+                }
+                this._updateClearBtn();
+                this.isOpen = true;
+                this.filter('');
+            });
+        }
+
         document.addEventListener('click', (e) => {
-            if (this.container && !this.container.contains(e.target)) {
+            if (!this.isOpen) return;
+            const inContainer = this.container && this.container.contains(e.target);
+            const inDropdown = this.dropdown && this.dropdown.contains(e.target);
+            if (!inContainer && !inDropdown) {
                 this.close();
             }
         });
+
+        if (this.portal) {
+            const onReposition = (e) => {
+                if (!this.isOpen) return;
+                if (e && e.type === 'scroll' && e.target && (e.target === this.dropdown || (this.dropdown.contains && this.dropdown.contains(e.target)))) {
+                    return;
+                }
+                this.updatePosition();
+            };
+            window.addEventListener('scroll', onReposition, true);
+            window.addEventListener('resize', onReposition);
+            if (window.visualViewport) {
+                window.visualViewport.addEventListener('resize', onReposition);
+                window.visualViewport.addEventListener('scroll', onReposition);
+            }
+        }
+    }
+
+    _updateClearBtn() {
+        if (!this.clearBtn || !this.input) return;
+        const hasText = this.input.value.length > 0;
+        this.clearBtn.style.display = hasText ? 'flex' : 'none';
+        this.input.classList.toggle('has-clear', hasText);
     }
 
     setData(items) {
         this.items = items || [];
         if (this.isOpen) {
-            this.filter(this.input.value);
+            this.filter(this.showAllOnFocus ? '' : this.input.value);
         }
     }
 
-    open() {
-        if (this.items.length === 0 && Array.isArray(VENDORS) && VENDORS.length > 0) {
+    open(overrideQuery) {
+        if (this.autoFallbackVendors && this.items.length === 0 && typeof VENDORS !== 'undefined' && Array.isArray(VENDORS) && VENDORS.length > 0) {
             this.setData(VENDORS.map(v => ({ id: v.id, label: v.name, code: v.idNumber || '' })));
         }
         this.isOpen = true;
-        this.filter(this.input ? this.input.value : '');
+        const query = overrideQuery !== undefined ? overrideQuery : (this.input ? this.input.value : '');
+        this.filter(query);
     }
 
-    close() {
+    close(restoreText = true) {
         this.isOpen = false;
         if (this.dropdown) {
             this.dropdown.classList.remove('active', 'show');
             this.dropdown.style.display = 'none';
             this.dropdown.innerHTML = '';
         }
+        if (this.input) {
+            this.input.setAttribute('aria-expanded', 'false');
+            this.input.removeAttribute('aria-activedescendant');
+        }
         this.highlightedIndex = -1;
-        const currentVal = this.hidden ? this.hidden.value : '';
-        const selectedItem = this.items.find(i => String(i.id) === String(currentVal));
-        if (selectedItem) {
-            this.input.value = selectedItem.label;
-        } else if (!currentVal) {
-            this.input.value = '';
+        if (restoreText && this.input) {
+            const currentVal = this.hidden ? this.hidden.value : '';
+            const selectedItem = this.items.find(i => String(i.id) === String(currentVal));
+            if (selectedItem) {
+                this.input.value = selectedItem.displayText || selectedItem.label;
+            } else if (!currentVal) {
+                this.input.value = this._emptyDisplayText || '';
+            }
+            this._updateClearBtn();
         }
     }
 
     filter(query) {
         const q = (query || '').trim().toLowerCase();
-        if (!q) {
-            this.filteredItems = this.items.slice(0, this.maxItems);
-        } else {
-            this.filteredItems = this.items.filter(item => {
+        let results = [];
+        if (this.defaultOption) {
+            const defSearch = (this.defaultOption.searchText || this.defaultOption.label || '').toLowerCase();
+            if (!q || defSearch.includes(q)) {
+                results.push(this.defaultOption);
+            }
+        }
+        const matched = !q
+            ? this.items
+            : this.items.filter(item => {
                 const label = (item.label || '').toLowerCase();
                 const code = (item.code || '').toLowerCase();
-                return label.includes(q) || code.includes(q);
-            }).slice(0, this.maxItems);
+                const displayText = (item.displayText || '').toLowerCase();
+                return label.includes(q) || code.includes(q) || displayText.includes(q);
+            });
+        results = results.concat(matched);
+        if (Number.isFinite(this.maxItems) && this.maxItems > 0) {
+            results = results.slice(0, this.maxItems);
         }
+        this.filteredItems = results;
         this.highlightedIndex = -1;
         this.renderDropdown();
     }
 
+    updatePosition() {
+        if (!this.portal || !this.input || !this.dropdown || !this.isOpen) return;
+        const inputRect = this.input.getBoundingClientRect();
+        const modalEl = this.container ? this.container.closest('.modal') : null;
+        const modalRect = modalEl ? modalEl.getBoundingClientRect() : null;
+        const overlayEl = this.container ? this.container.closest('.modal-overlay') : null;
+        const baseZ = overlayEl ? (parseInt(window.getComputedStyle(overlayEl).zIndex, 10) || 1050) : 1050;
+
+        const vv = window.visualViewport;
+        const vpTop = vv ? vv.offsetTop : 0;
+        const vpLeft = vv ? vv.offsetLeft : 0;
+        const vpWidth = vv ? vv.width : window.innerWidth;
+        const vpHeight = vv ? vv.height : window.innerHeight;
+
+        const boundLeft = modalRect ? Math.max(vpLeft + 8, modalRect.left + 12) : (vpLeft + 8);
+        const boundRight = modalRect ? Math.min(vpLeft + vpWidth - 8, modalRect.right - 12) : (vpLeft + vpWidth - 8);
+        const maxModalWidth = Math.max(180, boundRight - boundLeft);
+        const desiredWidth = Math.min(maxModalWidth, Math.max(inputRect.width, Math.min(340, maxModalWidth)));
+
+        let left = inputRect.left;
+        if (left + desiredWidth > boundRight) {
+            left = boundRight - desiredWidth;
+        }
+        if (left < boundLeft) {
+            left = boundLeft;
+        }
+
+        const spaceBelow = (vpTop + vpHeight) - inputRect.bottom - 8;
+        const spaceAbove = inputRect.top - vpTop - 8;
+        const openBelow = spaceBelow >= 140 || spaceBelow >= spaceAbove;
+        const maxHeight = Math.min(240, Math.max(100, openBelow ? spaceBelow : spaceAbove));
+
+        this.dropdown.style.position = 'fixed';
+        this.dropdown.style.left = `${Math.round(left)}px`;
+        this.dropdown.style.right = 'auto';
+        this.dropdown.style.width = `${Math.round(desiredWidth)}px`;
+        this.dropdown.style.maxHeight = `${Math.round(maxHeight)}px`;
+        this.dropdown.style.zIndex = String(baseZ + 50);
+
+        if (openBelow) {
+            this.dropdown.style.top = `${Math.round(inputRect.bottom + 4)}px`;
+            this.dropdown.style.bottom = 'auto';
+        } else {
+            const actualHeight = Math.min(maxHeight, this.dropdown.scrollHeight || maxHeight);
+            this.dropdown.style.top = `${Math.round(Math.max(vpTop + 8, inputRect.top - 4 - actualHeight))}px`;
+            this.dropdown.style.bottom = 'auto';
+        }
+    }
+
     renderDropdown() {
         if (!this.dropdown) return;
+        if (this.portal && this.dropdown.parentNode !== document.body) {
+            document.body.appendChild(this.dropdown);
+        }
         this.dropdown.innerHTML = '';
 
         if (this.filteredItems.length === 0) {
@@ -499,16 +654,39 @@ class ComboboxSelect {
             emptyEl.textContent = this.emptyMessage;
             this.dropdown.appendChild(emptyEl);
         } else {
+            const curVal = this.hidden ? String(this.hidden.value) : '';
             this.filteredItems.forEach((item, index) => {
                 const div = document.createElement('div');
-                div.className = 'combobox-item' + (String(item.id) === String(this.hidden?.value) ? ' selected' : '');
+                const isSelected = String(item.id) === curVal;
+                div.className = 'combobox-item'
+                    + (item.isDefault ? ' combobox-opt-default' : '')
+                    + (isSelected ? ' selected' : '');
                 div.dataset.index = index;
+                if (this.input?.id) {
+                    div.id = `${this.input.id}-opt-${index}`;
+                }
+                div.setAttribute('role', 'option');
+                div.setAttribute('aria-selected', isSelected ? 'true' : 'false');
 
-                let codeHtml = item.code ? `<span class="code">${item.code}</span>` : '';
-                div.innerHTML = `
-                    <span class="label">${item.label}</span>
-                    ${codeHtml}
-                `;
+                if (this.renderMode === 'inline') {
+                    const span = document.createElement('span');
+                    span.className = 'combobox-item-text';
+                    const text = item.displayText || item.label || '';
+                    span.textContent = text;
+                    div.title = text;
+                    div.appendChild(span);
+                } else {
+                    const labelSpan = document.createElement('span');
+                    labelSpan.className = 'label';
+                    labelSpan.textContent = item.label || '';
+                    div.appendChild(labelSpan);
+                    if (item.code) {
+                        const codeSpan = document.createElement('span');
+                        codeSpan.className = 'code';
+                        codeSpan.textContent = item.code;
+                        div.appendChild(codeSpan);
+                    }
+                }
 
                 div.addEventListener('mousedown', (e) => {
                     e.preventDefault();
@@ -524,6 +702,13 @@ class ComboboxSelect {
 
         this.dropdown.classList.add('active', 'show');
         this.dropdown.style.display = 'block';
+        if (this.input) {
+            this.input.setAttribute('aria-expanded', 'true');
+            this.input.removeAttribute('aria-activedescendant');
+        }
+        if (this.portal) {
+            this.updatePosition();
+        }
     }
 
     highlightIndex(index) {
@@ -532,42 +717,63 @@ class ComboboxSelect {
         if (index >= 0 && index < items.length) {
             this.highlightedIndex = index;
             items[index].classList.add('highlighted');
-            items[index].scrollIntoView({ block: 'nearest' });
+            if (this.input && items[index].id) {
+                this.input.setAttribute('aria-activedescendant', items[index].id);
+            }
+            if (typeof items[index].scrollIntoView === 'function') {
+                items[index].scrollIntoView({ block: 'nearest' });
+            }
         } else {
             this.highlightedIndex = -1;
+            if (this.input) this.input.removeAttribute('aria-activedescendant');
         }
     }
 
     selectItem(item) {
         if (!item) return;
-        if (this.hidden) this.hidden.value = item.id;
-        if (this.input) this.input.value = item.label;
-        this.close();
+        const val = item.id !== undefined && item.id !== null ? String(item.id) : '';
+        if (item.isDefault) {
+            this._emptyDisplayText = item.displayText || item.label || '';
+        }
+        if (this.hidden) this.hidden.value = val;
+        if (this.input) this.input.value = item.displayText || item.label || '';
+        this._updateClearBtn();
+        this.close(false);
         if (typeof this.onSelect === 'function') {
             this.onSelect(item);
         }
     }
 
-    setValue(id) {
-        const found = this.items.find(i => String(i.id) === String(id));
+    setValue(id, emptyDisplayText = '') {
+        this._emptyDisplayText = emptyDisplayText;
+        const hasId = id !== undefined && id !== null && String(id).trim() !== '';
+        const found = hasId ? this.items.find(i => String(i.id) === String(id)) : null;
         if (found) {
-            if (this.hidden) this.hidden.value = found.id;
-            if (this.input) this.input.value = found.label;
+            if (this.hidden) this.hidden.value = String(found.id);
+            if (this.input) this.input.value = found.displayText || found.label;
         } else {
             if (this.hidden) this.hidden.value = '';
-            if (this.input) this.input.value = '';
+            if (this.input) this.input.value = emptyDisplayText;
         }
+        this._updateClearBtn();
     }
 
     reset() {
+        this._emptyDisplayText = '';
         if (this.hidden) this.hidden.value = '';
         if (this.input) this.input.value = '';
-        this.close();
+        this._updateClearBtn();
+        this.close(false);
     }
 
     onKeyDown(e) {
+        if (e.key === 'Tab') {
+            this.close();
+            return;
+        }
         if (!this.isOpen && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) {
-            this.open();
+            e.preventDefault();
+            this.open(this.showAllOnFocus ? '' : undefined);
             return;
         }
 
@@ -586,17 +792,24 @@ class ComboboxSelect {
                 this.highlightIndex(prev);
             }
         } else if (e.key === 'Enter') {
-            e.preventDefault();
-            if (this.highlightedIndex >= 0 && this.highlightedIndex < this.filteredItems.length) {
-                this.selectItem(this.filteredItems[this.highlightedIndex]);
-            } else if (this.filteredItems.length === 1) {
-                this.selectItem(this.filteredItems[0]);
+            if (this.isOpen) {
+                e.preventDefault();
+                if (this.highlightedIndex >= 0 && this.highlightedIndex < this.filteredItems.length) {
+                    this.selectItem(this.filteredItems[this.highlightedIndex]);
+                } else if (this.filteredItems.length === 1) {
+                    this.selectItem(this.filteredItems[0]);
+                }
             }
         } else if (e.key === 'Escape') {
-            this.close();
+            if (this.isOpen) {
+                e.preventDefault();
+                e.stopPropagation();
+                this.close();
+            }
         }
     }
 }
+ComboboxSelect._instances = new Set();
 
 function initAddPurchaseVendorCombobox() {
     if (!document.getElementById('add-purchase-vendor-container')) return;
@@ -864,6 +1077,7 @@ function navigateTo(page) {
         loadCompanyProfile();
     }
     if (page === 'pricelists') {
+        ensureProductsLoadedForPOS();
         fetchPricelists();
     }
     if (page === 'proformas') {
@@ -987,6 +1201,9 @@ function openModal(id) {
 }
 
 function closeModal(id) {
+    if (typeof ComboboxSelect !== 'undefined' && ComboboxSelect.closeInside) {
+        ComboboxSelect.closeInside(id);
+    }
     const el = document.getElementById(id);
     if (el) {
         el.classList.remove('active');
@@ -3033,11 +3250,13 @@ function addToCart(productId) {
     if (existing) {
         existing.qty += 1;
     } else {
-        // Apply pricelist effective price if customer is selected
+        // Apply pricelist effective price & fee if customer is selected
         const eff = currentPOSCustomerEffectivePrices[productId];
         const effectivePrice = eff ? parseFloat(eff.harga_efektif) : parseFloat(product.price);
         const sumberHarga = eff ? eff.sumber_harga : 'master';
         const pricelistNama = eff ? (eff.pricelist_nama || '') : '';
+        const autoFee = (eff && eff.sumber_harga === 'pricelist') ? Math.max(0, parseFloat(eff.fee_pricelist || 0) || 0) : 0;
+        const autoFeeNotes = (eff && eff.sumber_harga === 'pricelist') ? (eff.fee_note_pricelist || '') : '';
         const cost = parseFloat(product.cost_price || product.cost || 0);
         cart.push({
             ...product,
@@ -3049,9 +3268,10 @@ function addToCart(productId) {
             pricelistNama,
             cost,
             manual_override: false,
+            fee_manual_override: false,
             qty: 1,
-            fee: 0,
-            feeNotes: ''
+            fee: autoFee,
+            feeNotes: autoFeeNotes
         });
     }
     renderCart();
@@ -3217,14 +3437,14 @@ function renderCart() {
                 <button class="cart-item-remove" onclick="removeFromCart('${item.id}')"><i data-lucide="trash-2"></i></button>
             </div>
             ${isAdmin ? `
-            <div class="cart-item-fee-row" id="fee-row-${item.id}" style="display:none;">
+            <div class="cart-item-fee-row" id="fee-row-${item.id}" style="display:${(item.fee > 0 || item.feeNotes) ? 'flex' : 'none'};">
                 <span class="cart-item-fee-label">Fee (Rp)</span>
-                <input type="number" min="0" value="${item.fee || 0}" placeholder="0"
+                <input type="number" min="0" value="${item.fee > 0 ? item.fee : ''}" placeholder="0"
                     class="cart-item-fee-input"
                     oninput="updateCartFee('${item.id}', this.value)"
                     onchange="updateCartFee('${item.id}', this.value)"
                     title="Fee internal per item (hanya terlihat admin, tidak tampil di invoice)" />
-                <input type="text" value="${item.feeNotes || ''}" placeholder="Catatan fee..."
+                <input type="text" value="${escapeHtml(item.feeNotes || '')}" placeholder="Catatan fee..."
                     class="cart-item-fee-input"
                     style="max-width:130px;"
                     oninput="updateCartFeeNotes('${item.id}', this.value)"
@@ -3278,8 +3498,10 @@ window.updateCartFee = (id, newFee) => {
     const item = cart.find(c => String(c.id) === String(id));
     if (item) {
         item.fee = Math.max(0, parseFloat(newFee) || 0);
+        item.fee_manual_override = true;
         if (posEditMode) posEditCartDirty = true;
         _updateCartRowVisual(item);
+        updateCartTotals();
     }
 };
 
@@ -3287,6 +3509,7 @@ window.updateCartFeeNotes = (id, notes) => {
     const item = cart.find(c => String(c.id) === String(id));
     if (item) {
         item.feeNotes = notes || '';
+        item.fee_manual_override = true;
         if (posEditMode) posEditCartDirty = true;
     }
 };
@@ -3873,6 +4096,8 @@ async function enterProformaEditMode(pk) {
             unit: item.unit_name_snapshot || '-',
             fee: parseFloat(item.customer_fee || 0),
             feeNotes: item.fee_notes || '',
+            fee_manual_override: true,  // Harga & fee dari snapshot, tidak di-overwrite oleh pricelist
+            manual_override: true,      // Harga dari snapshot, tidak di-overwrite oleh pricelist
             // Tandai sebagai item snapshot (harga dari proforma, bukan pricelist saat ini)
             snapshotPrice: true
         }));
@@ -5726,7 +5951,7 @@ function openEditCustomerModal(id) {
         'edit-customer-address', 'edit-customer-phone', 'edit-customer-limit',
         'edit-customer-no-hp-2', 'edit-customer-email', 'edit-customer-ktp',
         'edit-customer-npwp', 'edit-customer-npwp-name', 'edit-customer-npwp-address', 'edit-customer-nib',
-        'edit-customer-payment-type'
+        'edit-customer-pricelist-input', 'edit-customer-payment-type'
     ];
     _ecFieldIds.forEach(fid => {
         const el = document.getElementById(fid);
@@ -10968,8 +11193,6 @@ async function commitHutangImport() {
         document.getElementById('import-state-progress').style.display = 'none';
         document.getElementById('import-state-result').style.display = 'block';
         document.getElementById('import-result-success').innerText = `Berhasil mengimpor: ${result.count} hutang outstanding.`;
-        document.getElementById('import-result-failed').innerText = parsedHutangImportData.errorRows.length > 0 ? `Dilewati (Error): ${parsedHutangImportData.errorRows.length} baris.` : '';
-
         const errList = document.getElementById('import-error-list');
         if (errList) {
             errList.innerHTML = parsedHutangImportData.errorRows.map(f => `<div style="margin-bottom:0.25rem;">${f}</div>`).join('');
@@ -11654,11 +11877,70 @@ let pendingDeactivatePlPayload = null;
 let plCsvParsedRows = [];
 let addPlAvailableProducts = [];
 
-// ── Helper: populate pricelist dropdown in customer modals ─────────────────
+// ── Helper: populate pricelist searchable combobox in customer modals ─────────
+const _customerPricelistComboboxes = {};
+function _getOrInitCustomerPricelistCombobox(fieldId) {
+    if (_customerPricelistComboboxes[fieldId]) return _customerPricelistComboboxes[fieldId];
+    if (!document.getElementById(`${fieldId}-container`)) return null;
+    const cb = new ComboboxSelect({
+        container: `${fieldId}-container`,
+        input: `${fieldId}-input`,
+        hidden: fieldId,
+        dropdown: `${fieldId}-dropdown`,
+        clearBtn: `${fieldId}-clear`,
+        placeholder: 'Cari special price...',
+        emptyMessage: 'Special Price tidak ditemukan',
+        maxItems: 0,
+        autoFallbackVendors: false,
+        portal: true,
+        showAllOnFocus: true,
+        renderMode: 'inline',
+        defaultOption: {
+            id: '',
+            label: 'Harga Master (tanpa Special Price)',
+            displayText: 'Harga Master (tanpa Special Price)',
+            searchText: 'harga master tanpa special price',
+            isDefault: true
+        }
+    });
+    _customerPricelistComboboxes[fieldId] = cb;
+    return cb;
+}
+
 function populateCustomerPricelistDropdown(selectId, selectedId) {
+    const isEdit = selectId === 'edit-customer-pricelist';
+    const emptyDisplay = isEdit ? 'Harga Master (tanpa Special Price)' : '';
+    const activeLists = (PRICELISTS || []).filter(pl => pl.is_active);
+    const items = activeLists.map(pl => ({
+        id: pl.id,
+        label: pl.nama || '',
+        code: pl.kode || '',
+        displayText: pl.kode ? `${pl.nama} — ${pl.kode}` : `${pl.nama}`
+    }));
+
+    const cb = _getOrInitCustomerPricelistCombobox(selectId);
+    if (cb) {
+        cb.close(false);
+        cb.setData(items);
+        cb.setValue(selectedId, emptyDisplay);
+        if ((!PRICELISTS || PRICELISTS.length === 0) && typeof fetchPricelists === 'function') {
+            fetchPricelists().then(() => {
+                const refreshed = (PRICELISTS || []).filter(pl => pl.is_active).map(pl => ({
+                    id: pl.id,
+                    label: pl.nama || '',
+                    code: pl.kode || '',
+                    displayText: pl.kode ? `${pl.nama} — ${pl.kode}` : `${pl.nama}`
+                }));
+                cb.setData(refreshed);
+                if (selectedId) cb.setValue(selectedId, emptyDisplay);
+            }).catch(() => {});
+        }
+        return;
+    }
+
+    // Fallback jika elemen masih berupa <select>
     const el = document.getElementById(selectId);
     if (!el) return;
-    const activeLists = (PRICELISTS || []).filter(pl => pl.is_active);
     el.innerHTML = '<option value="">Harga Master (tanpa Special Price)</option>' +
         activeLists.map(pl =>
             `<option value="${pl.id}" ${String(pl.id) === String(selectedId) ? 'selected' : ''}>${pl.nama} (${pl.kode})</option>`
@@ -11759,12 +12041,12 @@ async function handlePOSCustomerChange(customerId) {
             }
         }
 
-        // Recalculate cart prices for non-manual items (Spec 5.3 pt 4)
+        // Recalculate cart prices & fees for non-manual items (Spec 5.3 pt 4)
         if (cart && cart.length > 0) {
             let pricesAdjusted = false;
             cart.forEach(item => {
+                const eff = currentPOSCustomerEffectivePrices[item.id];
                 if (!item.manual_override) {
-                    const eff = currentPOSCustomerEffectivePrices[item.id];
                     const newPrice = eff ? parseFloat(eff.harga_efektif) : parseFloat(item.originalPrice || PRODUCTS.find(p => p.id === item.id)?.price || item.price);
                     if (item.price !== newPrice) {
                         pricesAdjusted = true;
@@ -11772,6 +12054,12 @@ async function handlePOSCustomerChange(customerId) {
                     }
                     item.sumberHarga = eff ? eff.sumber_harga : 'master';
                     item.pricelistNama = eff ? (eff.pricelist_nama || '') : '';
+                }
+                if (!item.fee_manual_override) {
+                    const newFee = (eff && eff.sumber_harga === 'pricelist') ? Math.max(0, parseFloat(eff.fee_pricelist || 0) || 0) : 0;
+                    const newFeeNotes = (eff && eff.sumber_harga === 'pricelist') ? (eff.fee_note_pricelist || '') : '';
+                    item.fee = newFee;
+                    item.feeNotes = newFeeNotes;
                 }
             });
             renderCart();
@@ -12138,7 +12426,7 @@ function renderPricelistItemsTable(items) {
 
     if (!tbody) return;
     if (!items || items.length === 0) {
-        tbody.innerHTML = `<tr><td colspan="${showHpp ? 10 : 8}" style="text-align:center; padding:2.5rem; color:var(--gray-400);">
+        tbody.innerHTML = `<tr><td colspan="${showHpp ? 11 : 9}" style="text-align:center; padding:2.5rem; color:var(--gray-400);">
             <i data-lucide="package" style="width:28px;height:28px;margin-bottom:0.5rem;display:inline-block;opacity:0.6;"></i>
             <div>Belum ada produk di pricelist ini. Klik <strong>Tambah Produk</strong> atau <strong>Import CSV</strong> untuk mulai.</div>
         </td></tr>`;
@@ -12149,6 +12437,8 @@ function renderPricelistItemsTable(items) {
     tbody.innerHTML = items.map(item => {
         const hargaMaster = parseFloat(item.harga_master || 0);
         const hargaKhusus = parseFloat(item.harga || 0);
+        const feeVal = parseFloat(item.fee || 0);
+        const feeNoteVal = item.fee_note || '';
         const selisihRp = hargaKhusus - hargaMaster;
         const selisihPct = hargaMaster > 0 ? (selisihRp / hargaMaster * 100).toFixed(1) : 0;
         const diffColor = selisihPct < 0 ? 'var(--emerald-600)' : (selisihPct > 0 ? 'var(--rose-500)' : 'var(--gray-400)');
@@ -12173,6 +12463,24 @@ function renderPricelistItemsTable(items) {
                     onchange="savePricelistItemPrice('${item.product_id}', this.value, this)"
                     style="width:130px; text-align:right; font-weight:600;"
                     title="Ubah harga khusus">
+            </td>
+            <td style="text-align:right;">
+                <div style="display:flex; flex-direction:column; gap:0.25rem; align-items:flex-end;">
+                    <input type="number" class="inline-price-input pl-fee-input"
+                        value="${feeVal > 0 ? formatNumberTrim(feeVal) : ''}"
+                        placeholder="0"
+                        min="0" step="any"
+                        onchange="savePricelistItemFee('${item.product_id}', this.closest('td'))"
+                        style="width:155px; text-align:right; font-weight:600;"
+                        title="Fee (Rp), kosong dianggap 0">
+                    <input type="text" class="inline-price-input pl-fee-note-input"
+                        value="${escapeHtml(feeNoteVal)}"
+                        placeholder="Catatan fee..."
+                        maxlength="255"
+                        onchange="savePricelistItemFee('${item.product_id}', this.closest('td'))"
+                        style="width:155px; text-align:left; font-size:0.78rem; padding:0.2rem 0.4rem;"
+                        title="Catatan fee (opsional)">
+                </div>
             </td>
             <td style="text-align:right; font-weight:600; color:${diffColor}; font-size:0.85rem;">
                 ${selisihRp >= 0 ? '+' : ''}${rp(selisihRp)}<br>
@@ -12225,6 +12533,54 @@ async function savePricelistItemPrice(productId, newPrice, inputEl) {
         }
     } catch (err) {
         showToast('Gagal menyimpan harga', 'error');
+    }
+}
+
+// ── savePricelistItemFee ───────────────────────────────────────────────────
+async function savePricelistItemFee(productId, cellEl) {
+    const id = activePricelistId;
+    if (!id || !cellEl) return;
+    const feeInp = cellEl.querySelector('.pl-fee-input');
+    const noteInp = cellEl.querySelector('.pl-fee-note-input');
+    const orig = pricelistDetailData?.items?.find(i => String(i.product_id) === String(productId));
+    if (!orig) return;
+
+    const rawFee = feeInp ? feeInp.value.trim() : '';
+    const fee = rawFee === '' ? 0 : parseFloat(rawFee);
+    if (!Number.isFinite(fee) || fee < 0) {
+        showToast('Fee tidak boleh negatif!', 'warning');
+        if (feeInp) {
+            const prevFee = parseFloat(orig.fee || 0);
+            feeInp.value = prevFee > 0 ? formatNumberTrim(prevFee) : '';
+        }
+        return;
+    }
+    const fee_note = noteInp ? (noteInp.value.trim().slice(0, 255) || null) : null;
+
+    try {
+        const res = await fetch(`/api/pricelists/${id}/items`, {
+            method: 'PUT',
+            headers: getAuthHeaders(),
+            body: JSON.stringify({
+                items: [{
+                    product_id: productId,
+                    harga: parseFloat(orig.harga),
+                    fee,
+                    fee_note
+                }]
+            })
+        });
+        if (res.ok) {
+            orig.fee = fee;
+            orig.fee_note = fee_note;
+            if (feeInp) feeInp.value = fee > 0 ? formatNumberTrim(fee) : '';
+            showToast('Fee berhasil disimpan', 'success');
+        } else {
+            const data = await res.json();
+            showToast(data.error || 'Gagal menyimpan fee', 'error');
+        }
+    } catch (err) {
+        showToast('Gagal menyimpan fee', 'error');
     }
 }
 
@@ -12292,10 +12648,11 @@ function filterPricelistItems() {
 }
 
 // ── Modal Add Products to Pricelist ───────────────────────────────────────
-function openAddPricelistProductsModal() {
+async function openAddPricelistProductsModal() {
     const id = activePricelistId;
     if (!id) return;
-    const existingIds = new Set((pricelistDetailData?.items || []).map(i => i.product_id));
+    await ensureProductsLoadedForPOS();
+    const existingIds = new Set((pricelistDetailData?.items || []).map(i => String(i.product_id)));
 
     // Populate category filter
     const catSelect = document.getElementById('add-pl-prod-category');
@@ -12306,7 +12663,7 @@ function openAddPricelistProductsModal() {
     }
 
     // Filter available products
-    addPlAvailableProducts = PRODUCTS.filter(p => !existingIds.has(p.id));
+    addPlAvailableProducts = PRODUCTS.filter(p => !existingIds.has(String(p.id)));
 
     const searchInput = document.getElementById('add-pl-prod-search');
     if (searchInput) searchInput.value = '';
@@ -12462,7 +12819,7 @@ async function submitAddPricelistProducts() {
 }
 
 // ── Modal CSV Import ──────────────────────────────────────────────────────
-function openPricelistCsvModal() {
+async function openPricelistCsvModal() {
     plCsvParsedRows = [];
     const previewContainer = document.getElementById('pl-csv-preview-container');
     const previewBody = document.getElementById('pl-csv-preview-body');
@@ -12477,13 +12834,15 @@ function openPricelistCsvModal() {
     if (submitBtn) submitBtn.disabled = true;
 
     openModal('modal-import-pricelist-csv');
+    await ensureProductsLoadedForPOS();
 }
 
-function downloadPricelistCsvTemplate() {
-    const lines = ['kode_produk,harga'];
+async function downloadPricelistCsvTemplate() {
+    await ensureProductsLoadedForPOS();
+    const lines = ['kode_produk,harga,fee,catatan_fee'];
     const sample = PRODUCTS.slice(0, 5);
     sample.forEach(p => {
-        lines.push(`${p.sku || p.id},${Math.round(p.price || 50000)}`);
+        lines.push(`${p.sku || p.id},${Math.round(p.price || 50000)},0,`);
     });
     const blob = new Blob([lines.join('\n')], { type: 'text/csv;charset=utf-8;' });
     const url = URL.createObjectURL(blob);
@@ -12529,6 +12888,8 @@ function parsePricelistCsvText(text) {
     let startIndex = 0;
     let codeCol = 0;
     let priceCol = 1;
+    let feeCol = -1;
+    let feeNoteCol = -1;
 
     // Check if line 0 is a header
     const headerCols = firstLine.split(delimiter).map(c => c.replace(/"/g, '').trim().toLowerCase());
@@ -12537,8 +12898,16 @@ function parsePricelistCsvText(text) {
         startIndex = 1;
         const foundCode = headerCols.findIndex(c => c.includes('kode') || c.includes('sku') || c.includes('product') || c === 'id');
         const foundPrice = headerCols.findIndex(c => c.includes('harga') || c.includes('price'));
+        const foundFeeNote = headerCols.findIndex(c => c.includes('catatan') || c.includes('note'));
+        const foundFee = headerCols.findIndex((c, idx) => idx !== foundFeeNote && (c === 'fee' || c.includes('fee')));
         if (foundCode !== -1) codeCol = foundCode;
         if (foundPrice !== -1) priceCol = foundPrice;
+        if (foundFee !== -1) feeCol = foundFee;
+        if (foundFeeNote !== -1) feeNoteCol = foundFeeNote;
+    } else if (headerCols.length >= 3) {
+        // Positional fallback if no header row: kode, harga, fee, catatan_fee
+        feeCol = 2;
+        if (headerCols.length >= 4) feeNoteCol = 3;
     }
 
     const previewBody = document.getElementById('pl-csv-preview-body');
@@ -12559,6 +12928,8 @@ function parsePricelistCsvText(text) {
         const cols = rawLine.split(delimiter).map(c => c.replace(/"/g, '').trim());
         const codeInput = cols[codeCol] || '';
         const priceInput = cols[priceCol] || '';
+        const feeInput = feeCol !== -1 ? (cols[feeCol] || '') : '';
+        const feeNoteInput = feeNoteCol !== -1 ? (cols[feeNoteCol] || '').slice(0, 255) : '';
 
         const lineNum = i + 1;
         let isValid = true;
@@ -12589,20 +12960,35 @@ function parsePricelistCsvText(text) {
             }
         }
 
+        let feeNum = 0;
+        if (isValid && feeCol !== -1 && feeInput !== '') {
+            const parsedFee = parseFloat(feeInput.replace(/[^\d.-]/g, ''));
+            if (!Number.isFinite(parsedFee) || parsedFee < 0) {
+                isValid = false;
+                errorReason = 'Fee tidak valid (tidak boleh negatif)';
+            } else {
+                feeNum = parsedFee;
+            }
+        }
+
         if (isValid && matchedProduct) {
             validCount++;
             dedupMap.set(matchedProduct.id, {
                 product_id: matchedProduct.id,
                 harga: hargaNum,
+                fee: feeNum,
+                fee_note: feeNoteInput || null,
                 name: matchedProduct.name,
                 code: codeInput
             });
             htmlRows.push(`
                 <tr style="background:#f0fdf4;">
                     <td style="font-size:0.8rem; color:var(--gray-500);">${lineNum}</td>
-                    <td style="font-weight:600; font-size:0.85rem;">${codeInput}</td>
-                    <td style="font-weight:500;">${matchedProduct.name}</td>
+                    <td style="font-weight:600; font-size:0.85rem;">${escapeHtml(codeInput)}</td>
+                    <td style="font-weight:500;">${escapeHtml(matchedProduct.name)}</td>
                     <td style="text-align:right; font-weight:600; color:var(--emerald-600);">${rp(hargaNum)}</td>
+                    <td style="text-align:right; font-weight:500; color:var(--gray-700);">${feeNum > 0 ? rp(feeNum) : '0'}</td>
+                    <td style="font-size:0.8rem; color:var(--gray-600);">${feeNoteInput ? escapeHtml(feeNoteInput) : '—'}</td>
                     <td><span class="badge-status aman">Valid</span></td>
                 </tr>
             `);
@@ -12611,10 +12997,12 @@ function parsePricelistCsvText(text) {
             htmlRows.push(`
                 <tr style="background:#fef2f2;">
                     <td style="font-size:0.8rem; color:var(--gray-500);">${lineNum}</td>
-                    <td style="font-weight:600; font-size:0.85rem;">${codeInput || '-'}</td>
-                    <td style="color:var(--gray-400);">${matchedProduct?.name || '—'}</td>
-                    <td style="text-align:right; color:var(--gray-400);">${priceInput || '—'}</td>
-                    <td><span class="badge-status bad" style="font-size:0.75rem;">${errorReason}</span></td>
+                    <td style="font-weight:600; font-size:0.85rem;">${escapeHtml(codeInput || '-')}</td>
+                    <td style="color:var(--gray-400);">${matchedProduct?.name ? escapeHtml(matchedProduct.name) : '—'}</td>
+                    <td style="text-align:right; color:var(--gray-400);">${escapeHtml(priceInput || '—')}</td>
+                    <td style="text-align:right; color:var(--gray-400);">${escapeHtml(feeInput || '—')}</td>
+                    <td style="color:var(--gray-400);">${escapeHtml(feeNoteInput || '—')}</td>
+                    <td><span class="badge-status bad" style="font-size:0.75rem;">${escapeHtml(errorReason)}</span></td>
                 </tr>
             `);
         }
@@ -12640,7 +13028,12 @@ async function submitPricelistCsvItems() {
     const id = activePricelistId;
     if (!id || plCsvParsedRows.length === 0) return;
 
-    const items = plCsvParsedRows.map(r => ({ product_id: r.product_id, harga: r.harga }));
+    const items = plCsvParsedRows.map(r => ({
+        product_id: r.product_id,
+        harga: r.harga,
+        fee: r.fee ?? 0,
+        fee_note: r.fee_note ?? null
+    }));
 
     try {
         const res = await fetch(`/api/pricelists/${id}/items`, {
@@ -12681,9 +13074,9 @@ async function applyPricelistBulkPercent() {
     const id = activePricelistId;
     if (!id || !pricelistDetailData?.items?.length) return;
 
-    if (validBadge) validBadge.textContent = `${validCount} baris valid (${plCsvParsedRows.length} produk unik)`;
-    if (invalidBadge) invalidBadge.textContent = `${invalidCount} baris error`;
-
+    const target = document.getElementById('bulk-percent-target')?.value || 'all';
+    const pct = parseFloat(document.getElementById('bulk-percent-value')?.value || '0');
+    const round = parseInt(document.getElementById('bulk-percent-round')?.value || '1', 10) || 1;
 
     if (isNaN(pct) || pct <= 0) {
         showToast('Masukkan persentase yang valid (> 0)', 'warning');
@@ -14711,8 +15104,222 @@ function _srComputePresetDates(preset) {
     return null;
 }
 
+let _srCustomerItems = [];
+let _srCustomerComboboxBound = false;
+let _srCustomerHighlightIdx = -1;
+let _srCustomerFilteredOptions = [];
+let _srCustomerIsOpen = false;
+
+function _srGetSelectedCustomerLabel(id) {
+    if (!id || id === 'all') return '';
+    const found = _srCustomerItems.find(c => String(c.id) === String(id));
+    return found ? found.name : '';
+}
+
+function _srUpdateCustomerClearBtn() {
+    const hiddenEl = document.getElementById('sr-customer');
+    const clearBtn = document.getElementById('sr-customer-clear');
+    if (!clearBtn || !hiddenEl) return;
+    clearBtn.style.display = (hiddenEl.value && hiddenEl.value !== 'all') ? 'flex' : 'none';
+}
+
+function _srRenderCustomerDropdown(query = '') {
+    const dropdown = document.getElementById('sr-customer-dropdown');
+    const inputEl = document.getElementById('sr-customer-input');
+    const hiddenEl = document.getElementById('sr-customer');
+    if (!dropdown || !inputEl) return;
+
+    const q = String(query || '').trim().toLowerCase();
+    const curVal = hiddenEl ? hiddenEl.value : 'all';
+
+    const options = [];
+    if (!q) {
+        options.push({ id: 'all', name: 'Semua Pelanggan', isAll: true });
+    }
+    const matched = q
+        ? _srCustomerItems.filter(c => (c.name || '').toLowerCase().includes(q))
+        : _srCustomerItems;
+    matched.forEach(c => options.push({ id: String(c.id), name: c.name, isAll: false }));
+
+    _srCustomerFilteredOptions = options;
+    _srCustomerHighlightIdx = -1;
+    dropdown.innerHTML = '';
+
+    if (options.length === 0) {
+        const emptyEl = document.createElement('div');
+        emptyEl.className = 'combobox-item-empty';
+        emptyEl.textContent = 'Pelanggan tidak ditemukan';
+        dropdown.appendChild(emptyEl);
+    } else {
+        options.forEach((opt, idx) => {
+            const div = document.createElement('div');
+            const isSelected = String(opt.id) === String(curVal);
+            div.className = 'combobox-item'
+                + (opt.isAll ? ' sr-opt-all' : '')
+                + (isSelected ? ' selected' : '');
+            div.id = `sr-cust-opt-${idx}`;
+            div.setAttribute('role', 'option');
+            div.setAttribute('aria-selected', isSelected ? 'true' : 'false');
+            div.dataset.index = String(idx);
+            div.textContent = opt.name;
+
+            div.addEventListener('mousedown', (e) => {
+                e.preventDefault();
+                _srSelectCustomerOption(opt);
+            });
+            div.addEventListener('mouseenter', () => {
+                _srHighlightCustomerOption(idx, false);
+            });
+
+            dropdown.appendChild(div);
+        });
+    }
+
+    _srCustomerIsOpen = true;
+    dropdown.classList.add('active', 'show');
+    dropdown.style.display = 'block';
+    inputEl.setAttribute('aria-expanded', 'true');
+    inputEl.removeAttribute('aria-activedescendant');
+}
+
+function _srHighlightCustomerOption(idx, scrollIntoView = true) {
+    const dropdown = document.getElementById('sr-customer-dropdown');
+    const inputEl = document.getElementById('sr-customer-input');
+    if (!dropdown || !inputEl) return;
+
+    const itemEls = dropdown.querySelectorAll('.combobox-item');
+    itemEls.forEach(el => el.classList.remove('highlighted'));
+
+    if (idx >= 0 && idx < itemEls.length) {
+        _srCustomerHighlightIdx = idx;
+        itemEls[idx].classList.add('highlighted');
+        inputEl.setAttribute('aria-activedescendant', itemEls[idx].id);
+        if (scrollIntoView) {
+            itemEls[idx].scrollIntoView({ block: 'nearest' });
+        }
+    } else {
+        _srCustomerHighlightIdx = -1;
+        inputEl.removeAttribute('aria-activedescendant');
+    }
+}
+
+function _srSelectCustomerOption(opt) {
+    const hiddenEl = document.getElementById('sr-customer');
+    const inputEl = document.getElementById('sr-customer-input');
+    if (!hiddenEl || !inputEl) return;
+
+    if (!opt || opt.id === 'all') {
+        hiddenEl.value = 'all';
+        inputEl.value = '';
+    } else {
+        hiddenEl.value = opt.id;
+        inputEl.value = opt.name;
+    }
+    _srUpdateCustomerClearBtn();
+    _srCloseCustomerDropdown(false);
+}
+
+function _srCloseCustomerDropdown(restoreText = true) {
+    const dropdown = document.getElementById('sr-customer-dropdown');
+    const inputEl = document.getElementById('sr-customer-input');
+    const hiddenEl = document.getElementById('sr-customer');
+    _srCustomerIsOpen = false;
+    _srCustomerHighlightIdx = -1;
+
+    if (dropdown) {
+        dropdown.classList.remove('active', 'show');
+        dropdown.style.display = 'none';
+        dropdown.innerHTML = '';
+    }
+    if (inputEl) {
+        inputEl.setAttribute('aria-expanded', 'false');
+        inputEl.removeAttribute('aria-activedescendant');
+        if (restoreText && hiddenEl) {
+            inputEl.value = _srGetSelectedCustomerLabel(hiddenEl.value);
+        }
+    }
+}
+
+function _srBindCustomerCombobox() {
+    if (_srCustomerComboboxBound) return;
+    const container = document.getElementById('sr-customer-container');
+    const inputEl = document.getElementById('sr-customer-input');
+    const clearBtn = document.getElementById('sr-customer-clear');
+    const hiddenEl = document.getElementById('sr-customer');
+    if (!container || !inputEl || !hiddenEl) return;
+
+    _srCustomerComboboxBound = true;
+
+    inputEl.addEventListener('focus', () => {
+        _srRenderCustomerDropdown('');
+    });
+
+    inputEl.addEventListener('click', () => {
+        if (!_srCustomerIsOpen) {
+            _srRenderCustomerDropdown('');
+        }
+    });
+
+    inputEl.addEventListener('input', () => {
+        _srRenderCustomerDropdown(inputEl.value);
+    });
+
+    inputEl.addEventListener('keydown', (e) => {
+        if (e.key === 'Tab') {
+            _srCloseCustomerDropdown(true);
+            return;
+        }
+        if (!_srCustomerIsOpen && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) {
+            e.preventDefault();
+            _srRenderCustomerDropdown('');
+            return;
+        }
+        if (e.key === 'ArrowDown') {
+            e.preventDefault();
+            const len = _srCustomerFilteredOptions.length;
+            if (len > 0) {
+                _srHighlightCustomerOption((_srCustomerHighlightIdx + 1) % len);
+            }
+        } else if (e.key === 'ArrowUp') {
+            e.preventDefault();
+            const len = _srCustomerFilteredOptions.length;
+            if (len > 0) {
+                _srHighlightCustomerOption((_srCustomerHighlightIdx - 1 + len) % len);
+            }
+        } else if (e.key === 'Enter') {
+            if (_srCustomerIsOpen) {
+                e.preventDefault();
+                if (_srCustomerHighlightIdx >= 0 && _srCustomerHighlightIdx < _srCustomerFilteredOptions.length) {
+                    _srSelectCustomerOption(_srCustomerFilteredOptions[_srCustomerHighlightIdx]);
+                } else if (_srCustomerFilteredOptions.length === 1) {
+                    _srSelectCustomerOption(_srCustomerFilteredOptions[0]);
+                }
+            }
+        } else if (e.key === 'Escape') {
+            e.preventDefault();
+            _srCloseCustomerDropdown(true);
+        }
+    });
+
+    if (clearBtn) {
+        clearBtn.addEventListener('click', (e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            _srSelectCustomerOption({ id: 'all', name: 'Semua Pelanggan', isAll: true });
+            inputEl.focus();
+        });
+    }
+
+    document.addEventListener('click', (e) => {
+        if (_srCustomerIsOpen && container && !container.contains(e.target)) {
+            _srCloseCustomerDropdown(true);
+        }
+    });
+}
+
 async function _srPopulateFilterDropdowns() {
     const custEl = document.getElementById('sr-customer');
+    const custInputEl = document.getElementById('sr-customer-input');
     const ptEl = document.getElementById('sr-payment-type');
 
     if (custEl) {
@@ -14726,10 +15333,15 @@ async function _srPopulateFilterDropdowns() {
                 }
             } catch (_) { }
         }
+        _srCustomerItems = [...custs].sort((a, b) =>
+            String(a.name || '').localeCompare(String(b.name || ''), 'id', { sensitivity: 'base' })
+        );
+        _srBindCustomerCombobox();
         const curVal = custEl.value || 'all';
-        custEl.innerHTML = '<option value="all">Semua Pelanggan</option>' +
-            custs.map(c => `<option value="${escapeHtml(c.id)}">${escapeHtml(c.name)}</option>`).join('');
-        custEl.value = curVal;
+        if (custInputEl && !_srCustomerIsOpen) {
+            custInputEl.value = _srGetSelectedCustomerLabel(curVal);
+        }
+        _srUpdateCustomerClearBtn();
     }
 
     if (ptEl) {

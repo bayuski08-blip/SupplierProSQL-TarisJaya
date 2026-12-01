@@ -1831,10 +1831,20 @@
                                 <input type="date" id="sr-to" class="form-input" onchange="onSalesReportDateInput()">
                             </div>
                             <div class="sr-field">
-                                <label for="sr-customer">Pelanggan</label>
-                                <select id="sr-customer" class="filter-select">
-                                    <option value="all">Semua Pelanggan</option>
-                                </select>
+                                <label for="sr-customer-input">Pelanggan</label>
+                                <div id="sr-customer-container" class="combobox-container sr-customer-combobox">
+                                    <input type="text" id="sr-customer-input"
+                                        class="form-input combobox-input sr-combobox-input"
+                                        placeholder="Semua Pelanggan" autocomplete="off"
+                                        role="combobox" aria-autocomplete="list" aria-expanded="false"
+                                        aria-controls="sr-customer-dropdown" aria-haspopup="listbox">
+                                    <button type="button" id="sr-customer-clear" class="sr-combobox-clear"
+                                        title="Hapus pilihan pelanggan" aria-label="Hapus pilihan pelanggan"
+                                        style="display:none;">&times;</button>
+                                    <input type="hidden" id="sr-customer" value="all">
+                                    <div id="sr-customer-dropdown" class="combobox-dropdown sr-combobox-dropdown"
+                                        role="listbox" aria-label="Daftar Pelanggan"></div>
+                                </div>
                             </div>
                             <div class="sr-field">
                                 <label for="sr-payment-type">Tipe Pembayaran</label>
@@ -2048,6 +2058,7 @@
                                         <th style="text-align: right;">Harga Master</th>
                                         <th style="text-align: right;" id="th-pl-hpp">HPP</th>
                                         <th style="text-align: right; width: 170px;">Harga Special Price (Rp)</th>
+                                        <th style="text-align: right; width: 175px;">Fee (Rp)</th>
                                         <th style="text-align: right;">Selisih (Rp & %)</th>
                                         <th style="text-align: center;" id="th-pl-status-hpp">Status HPP</th>
                                         <th style="text-align: center; width: 60px;">Aksi</th>
@@ -2832,12 +2843,22 @@
                         </select>
                     </div>
                     <div class="form-group">
-                        <label>Special Price Khusus <span
+                        <label for="add-customer-pricelist-input">Special Price Khusus <span
                                 style="color:var(--gray-400);font-size:0.75rem;">(opsional)</span></label>
-                        <select id="add-customer-pricelist" class="form-input">
-                            <option value="">Harga Master (tanpa special price)</option>
-                            <!-- Populated by JS -->
-                        </select>
+                        <div id="add-customer-pricelist-container" class="combobox-container">
+                            <input type="text" id="add-customer-pricelist-input"
+                                class="form-input combobox-input customer-pricelist-combobox-input"
+                                placeholder="Cari special price..." autocomplete="off"
+                                role="combobox" aria-autocomplete="list" aria-expanded="false"
+                                aria-controls="add-customer-pricelist-dropdown" aria-haspopup="listbox">
+                            <button type="button" id="add-customer-pricelist-clear"
+                                class="combobox-clear" title="Hapus teks pencarian"
+                                aria-label="Hapus teks pencarian" style="display:none;">&times;</button>
+                            <input type="hidden" id="add-customer-pricelist" value="">
+                            <div id="add-customer-pricelist-dropdown"
+                                class="combobox-dropdown customer-pricelist-dropdown"
+                                role="listbox" aria-label="Daftar Special Price"></div>
+                        </div>
                     </div>
                 </div>
                 <div class="form-row">
@@ -2948,12 +2969,22 @@
                         </select>
                     </div>
                     <div class="form-group">
-                        <label>Special Price Khusus <span
+                        <label for="edit-customer-pricelist-input">Special Price Khusus <span
                                 style="color:var(--gray-400);font-size:0.75rem;">(opsional)</span></label>
-                        <select id="edit-customer-pricelist" class="form-input">
-                            <option value="">Harga Master (tanpa special price)</option>
-                            <!-- Populated by JS -->
-                        </select>
+                        <div id="edit-customer-pricelist-container" class="combobox-container">
+                            <input type="text" id="edit-customer-pricelist-input"
+                                class="form-input combobox-input customer-pricelist-combobox-input"
+                                placeholder="Cari special price..." autocomplete="off"
+                                role="combobox" aria-autocomplete="list" aria-expanded="false"
+                                aria-controls="edit-customer-pricelist-dropdown" aria-haspopup="listbox">
+                            <button type="button" id="edit-customer-pricelist-clear"
+                                class="combobox-clear" title="Hapus teks pencarian"
+                                aria-label="Hapus teks pencarian" style="display:none;">&times;</button>
+                            <input type="hidden" id="edit-customer-pricelist" value="">
+                            <div id="edit-customer-pricelist-dropdown"
+                                class="combobox-dropdown customer-pricelist-dropdown"
+                                role="listbox" aria-label="Daftar Special Price"></div>
+                        </div>
                     </div>
                 </div>
                 <div class="form-row">
@@ -5077,7 +5108,7 @@
                 <div
                     style="margin-bottom: 1rem; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 0.5rem;">
                     <span style="font-size: 0.85rem; color: var(--gray-600);">
-                        Format kolom CSV: <strong>kode_produk,harga</strong> (atau SKU,harga)
+                        Format kolom CSV: <strong>kode_produk,harga,fee,catatan_fee</strong> (kolom fee &amp; catatan_fee opsional)
                     </span>
                     <button class="btn-toolbar secondary" onclick="downloadPricelistCsvTemplate()"
                         style="padding: 0.3rem 0.6rem; font-size: 0.75rem;">
@@ -5128,6 +5159,8 @@
                                     <th>Kode / Input</th>
                                     <th>Produk Ditemukan</th>
                                     <th style="text-align: right;">Harga Baru (Rp)</th>
+                                    <th style="text-align: right;">Fee (Rp)</th>
+                                    <th>Catatan Fee</th>
                                     <th>Status / Alasan Error</th>
                                 </tr>
                             </thead>
@@ -6132,7 +6165,7 @@
     <script src="assets/vendor/flatpickr/flatpickr.min.js"></script>
     <script src="assets/vendor/flatpickr/id.js"></script>
     <!-- Application Script -->
-    <script src="dashboard.js?v=17"></script>
+    <script src="dashboard.js?v=18"></script>
 </body>
 
 </html>
